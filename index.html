@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily & Weekend Reflection System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .tab-active { border-bottom: 3px solid #4f46e5; color: #4f46e5; }
+    textarea { min-height: 80px; resize: vertical; }
+    .card { transition: all 0.2s ease; }
+    .card:hover { transform: translateY(-2px); }
+    .fade-in { animation: fadeIn 0.3s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    #toast { transition: all 0.3s ease; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800 pb-20">
+
+  <!-- Nav -->
+  <nav class="bg-white border-b sticky top-0 z-10 shadow-sm">
+    <div class="max-w-3xl mx-auto px-4 py-4 flex justify-between items-center">
+      <div>
+        <h1 class="text-xl font-bold text-indigo-600">📔 Reflection System</h1>
+        <p class="text-xs text-slate-400 mt-0.5" id="nav-date"></p>
+      </div>
+      <div class="flex space-x-2">
+        <button onclick="copyToClipboard()" class="text-sm px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium transition">📋 복사</button>
+        <button onclick="downloadLog()" class="text-sm px-3 py-2 bg-slate-200 hover:bg-slate-300 rounded-lg font-medium transition">📥 다운로드</button>
+        <button onclick="saveReflection()" class="text-sm px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition">💾 저장</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="max-w-3xl mx-auto px-4 mt-8">
+    <!-- Mode Switcher -->
+    <div class="flex border-b mb-8 bg-white rounded-t-xl shadow-sm">
+      <button onclick="switchMode('daily')" id="daily-tab" class="flex-1 py-4 font-bold text-center tab-active transition">📅 평일 회고 (월~금)</button>
+      <button onclick="switchMode('weekend')" id="weekend-tab" class="flex-1 py-4 font-bold text-center text-slate-400 transition">📘 주말 심층 회고</button>
+    </div>
+
+    <!-- Progress Bar -->
+    <div class="mb-8 bg-white rounded-xl p-4 shadow-sm">
+      <div class="flex justify-between text-xs font-semibold text-slate-500 mb-2">
+        <span id="progress-text">작성을 시작해보세요 ✏️</span>
+        <span id="progress-percent">0%</span>
+      </div>
+      <div class="w-full bg-slate-100 rounded-full h-2.5">
+        <div id="progress-bar" class="bg-indigo-500 h-2.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- Content -->
+    <div id="reflection-content" class="fade-in"></div>
+  </main>
+
+  <script>
+    const SAVE_URL = '/api/save';
+    let currentMode = 'daily';
+
+    const today = new Date();
+    const dateStr = today.toISOString().slice(0, 10);
+    const dateLabel = today.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+    document.getElementById('nav-date').textContent = dateLabel;
+
+    // ── Schemas ──────────────────────────────────────────────────────────────
+
+    const dailySchema = [
+      {
+        section: '🟢 1. 오늘 좋았던 3가지',
+        cards: [
+          {
+            id: 'good1', title: '① 오늘 가장 좋았던 순간', icon: '🌟',
+            fields: [
+              { id: 'good1_what', label: '무엇이 좋았나?' },
+              { id: 'good1_why', label: '왜 좋았나?' },
+              { id: 'good1_repeat', label: '다음에도 반복하려면?' }
+            ]
+          },
+          {
+            id: 'gratitude', title: '② 감사한 일 / 운이 좋았던 일', icon: '🙏',
+            fields: [
+              { id: 'grat_who', label: '오늘 감사했던 사람 또는 상황' },
+              { id: 'grat_hidden', label: '당연하게 여겼지만 사실 감사한 것' }
+            ]
+          },
+          {
+            id: 'praise', title: '③ 오늘 스스로 칭찬할 점', icon: '👏',
+            fields: [
+              { id: 'praise_choice', label: '오늘 내가 잘한 선택' },
+              { id: 'praise_attitude', label: '오늘 내가 잘한 태도' },
+              { id: 'praise_action', label: '오늘 내가 잘한 행동' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🟡 2. Start / Stop / Continue',
+        cards: [
+          {
+            id: 'ssc', title: 'Start · Stop · Continue', icon: '🔄',
+            fields: [
+              { id: 'ssc_start', label: '▶ Start — 내일부터 시작할 것 (새롭게 시도할 행동 1가지)' },
+              { id: 'ssc_stop', label: '⏹ Stop — 그만둘 것 (비효율적이거나 감정 소모가 큰 행동)' },
+              { id: 'ssc_continue', label: '🔁 Continue — 계속 유지할 것 (효과 있었던 행동 또는 습관)' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🔵 3. GTD Daily Review',
+        cards: [
+          {
+            id: 'gtd', title: '머릿속 비우기', icon: '📋',
+            type: 'todo',
+            fields: [
+              { id: 'open_loop', label: '열린 루프 (Open Loop) — 머릿속에 남아 있는 고민이나 미완료 이슈' },
+              { id: 'next_action', label: '내일 가장 먼저 할 Action (실행 가능한 행동 단위)' },
+              { id: 'unsaid', label: '아직 말 안 했지만 신경 쓰이는 것' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🟣 4. Stoic Reflection',
+        cards: [
+          {
+            id: 'stoic', title: '의사결정 회고', icon: '🪞',
+            fields: [
+              { id: 'stoic_good', label: '오늘 내가 잘한 선택은? (왜 좋은 선택이었나?)' },
+              { id: 'stoic_regret', label: '후회되는 선택은? (왜 그런 행동/판단을 했는가?)' },
+              { id: 'stoic_identity', label: '오늘 나는 어떤 사람이었나? (리더/동료/사업 책임자/가족/친구)' },
+              { id: 'stoic_tomorrow', label: '내일 어떤 사람이 되고 싶은가? (한 문장으로)' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '✨ 오늘 하루 요약',
+        cards: [
+          {
+            id: 'summary', title: '총평', icon: '🎯',
+            type: 'summary',
+            fields: [
+              { id: 'summary_sentence', label: '오늘의 한 문장' }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const weekendSchema = [
+      {
+        section: '🟢 1. 이번 주 하이라이트 TOP 3',
+        cards: [
+          {
+            id: 'w_highlight', title: '하이라이트', icon: '🌟',
+            fields: [
+              { id: 'w_hl_best_what', label: '가장 의미 있었던 순간 — 무엇이 있었는가?' },
+              { id: 'w_hl_best_why', label: '왜 중요했는가?' },
+              { id: 'w_hl_regret_what', label: '가장 아쉬웠던 순간 — 무엇이 아쉬웠는가?' },
+              { id: 'w_hl_regret_learn', label: '무엇을 배웠는가?' },
+              { id: 'w_hl_proud', label: '가장 자랑스러웠던 순간 — 왜 잘했다고 생각하는가?' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🟠 2. AAR (After Action Review)',
+        cards: [
+          {
+            id: 'w_aar', title: '실행 리뷰', icon: '🔍',
+            fields: [
+              { id: 'w_aar_goal', label: '이번 주 목표 — 원래 무엇을 하려 했는가?' },
+              { id: 'w_aar_result', label: '실제 결과 — 실제로 어떤 일이 벌어졌는가?' },
+              { id: 'w_aar_gap_inner', label: 'Gap 분석 (내부 원인) — 우선순위/집중력/감정/의사결정 등' },
+              { id: 'w_aar_gap_outer', label: 'Gap 분석 (외부 원인) — 고객/일정/예상치 못한 변수 등' },
+              { id: 'w_aar_improve', label: '다음 주 개선점 TOP 3' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🔵 3. 행동 패턴 분석',
+        cards: [
+          {
+            id: 'w_behavior', title: '에너지 & 생산성 분석', icon: '⚡',
+            type: 'productivity',
+            fields: [
+              { id: 'w_energy_high_when', label: '에너지가 가장 높았던 순간 — 언제?' },
+              { id: 'w_energy_high_who', label: '누구와 있었는가?' },
+              { id: 'w_energy_high_what', label: '무엇을 하고 있었는가?' },
+              { id: 'w_energy_low', label: '에너지가 가장 떨어졌던 순간 — 왜 그랬는가?' },
+              { id: 'w_pattern_fail', label: '반복 실수 패턴 — 이번 주 또 반복된 실수는?' },
+              { id: 'w_pattern_win', label: '반복 성공 패턴 — 잘 되었던 행동 중 반복되는 것은?' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🟣 4. 의사결정 리뷰',
+        cards: [
+          {
+            id: 'w_decision', title: 'Decision Journal', icon: '🧭',
+            type: 'bias',
+            fields: [
+              { id: 'w_dec_good', label: '이번 주 가장 좋은 결정 — 왜 좋은 결정이었는가?' },
+              { id: 'w_dec_bad', label: '가장 아쉬운 결정 — 왜 아쉬웠는가?' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🟤 5. 사람 회고',
+        cards: [
+          {
+            id: 'w_people', title: '관계 회고', icon: '👥',
+            fields: [
+              { id: 'w_people_energy', label: '에너지를 준 사람' },
+              { id: 'w_people_drain', label: '에너지를 소모시킨 사람 또는 상황' },
+              { id: 'w_people_improve', label: '내가 더 잘했어야 했던 관계' }
+            ]
+          }
+        ]
+      },
+      {
+        section: '🔴 6. 다음 주 설계',
+        cards: [
+          {
+            id: 'w_plan', title: '다음 주 플랜', icon: '📅',
+            fields: [
+              { id: 'w_plan_top3', label: '다음 주 가장 중요한 3가지' },
+              { id: 'w_plan_nottodo', label: '하지 않을 것 (Not-to-do List)' },
+              { id: 'w_plan_sentence', label: '다음 주 나의 한 문장' }
+            ]
+          }
+        ]
+      }
+    ];
+
+    // ── Render ────────────────────────────────────────────────────────────────
+
+    function renderSchema(schema) {
+      return schema.map(section => {
+        const cardsHtml = section.cards.map(card => {
+          let extras = '';
+
+          if (card.type === 'todo') {
+            extras = `
+              <div class="mb-4">
+                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">오늘 새롭게 생긴 To-do</p>
+                <div id="todo-list" class="space-y-2">
+                  ${[0,1,2].map(i => `
+                    <div class="flex items-center gap-2">
+                      <input type="checkbox" id="todo_check_${i}" class="w-4 h-4 accent-indigo-600 cursor-pointer flex-shrink-0">
+                      <input type="text" id="todo_text_${i}" placeholder="할 일 ${i+1}..." class="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-indigo-400">
+                    </div>`).join('')}
+                </div>
+              </div>`;
+          }
+
+          if (card.type === 'summary') {
+            extras = `
+              <div class="mb-4">
+                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">오늘의 점수</p>
+                <div class="flex items-center gap-3">
+                  <input type="number" id="score" min="1" max="10" value="7"
+                    class="w-20 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-center text-xl font-bold focus:outline-none focus:border-indigo-400"
+                    oninput="updateScore(this.value)">
+                  <span class="text-slate-500 font-bold">/ 10</span>
+                  <div id="score-stars" class="flex gap-1 text-xl"></div>
+                </div>
+              </div>`;
+          }
+
+          if (card.type === 'productivity') {
+            extras = `
+              <div class="mb-4">
+                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">가장 생산성이 높았던 업무 유형</p>
+                <div class="flex flex-wrap gap-2">
+                  ${['전략','고객 미팅','글쓰기','데이터 분석','세일즈','팀 코칭','기타'].map(t => `
+                    <label class="cursor-pointer">
+                      <input type="checkbox" class="hidden peer" value="${t}" name="productivity">
+                      <span class="text-xs px-3 py-1.5 rounded-full border border-slate-200 bg-white peer-checked:bg-indigo-600 peer-checked:text-white peer-checked:border-indigo-600 transition font-medium">${t}</span>
+                    </label>`).join('')}
+                </div>
+              </div>`;
+          }
+
+          if (card.type === 'bias') {
+            extras = `
+              <div class="mb-4">
+                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">어떤 인지 편향(Bias)이 있었는가?</p>
+                <div class="flex flex-wrap gap-2">
+                  ${['성급함','낙관 편향','감정적 반응','확증 편향','과도한 책임감','회피','기타'].map(t => `
+                    <label class="cursor-pointer">
+                      <input type="checkbox" class="hidden peer" value="${t}" name="bias">
+                      <span class="text-xs px-3 py-1.5 rounded-full border border-slate-200 bg-white peer-checked:bg-purple-600 peer-checked:text-white peer-checked:border-purple-600 transition font-medium">${t}</span>
+                    </label>`).join('')}
+                </div>
+              </div>`;
+          }
+
+          const fieldsHtml = card.fields.map(f => `
+            <div class="mb-3">
+              <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">${f.label}</label>
+              <textarea id="${f.id}" placeholder="..."
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-indigo-400 focus:bg-white transition"
+                oninput="updateProgress()"></textarea>
+            </div>`).join('');
+
+          return `
+            <div class="card bg-white rounded-xl shadow-sm border border-slate-100 p-5 mb-4">
+              <div class="flex items-center gap-2 mb-4">
+                <span class="text-xl">${card.icon}</span>
+                <h3 class="font-bold text-slate-700">${card.title}</h3>
+              </div>
+              ${extras}
+              ${fieldsHtml}
+            </div>`;
+        }).join('');
+
+        return `
+          <div class="mb-8">
+            <h2 class="text-sm font-bold text-slate-500 uppercase tracking-widest mb-3 px-1">${section.section}</h2>
+            ${cardsHtml}
+          </div>`;
+      }).join('');
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      document.getElementById('daily-tab').className = 'flex-1 py-4 font-bold text-center transition ' + (mode === 'daily' ? 'tab-active' : 'text-slate-400 hover:text-slate-600');
+      document.getElementById('weekend-tab').className = 'flex-1 py-4 font-bold text-center transition ' + (mode === 'weekend' ? 'tab-active' : 'text-slate-400 hover:text-slate-600');
+      const content = document.getElementById('reflection-content');
+      content.className = 'fade-in';
+      content.innerHTML = renderSchema(mode === 'daily' ? dailySchema : weekendSchema);
+      if (mode === 'daily') updateScore(7);
+      updateProgress();
+    }
+
+    // ── Score stars ───────────────────────────────────────────────────────────
+
+    function updateScore(val) {
+      const stars = document.getElementById('score-stars');
+      if (!stars) return;
+      const n = Math.min(10, Math.max(1, parseInt(val) || 0));
+      stars.innerHTML = Array.from({length: 10}, (_, i) =>
+        `<span class="${i < n ? 'text-yellow-400' : 'text-slate-200'}">★</span>`
+      ).join('');
+    }
+
+    // ── Progress ──────────────────────────────────────────────────────────────
+
+    function updateProgress() {
+      const textareas = document.querySelectorAll('#reflection-content textarea');
+      const filled = Array.from(textareas).filter(t => t.value.trim().length > 0).length;
+      const pct = textareas.length ? Math.round(filled / textareas.length * 100) : 0;
+      document.getElementById('progress-bar').style.width = pct + '%';
+      document.getElementById('progress-percent').textContent = pct + '%';
+      const msgs = ['작성을 시작해보세요 ✏️', '잘 하고 있어요! 🌱', '절반 넘었어요 💪', '거의 다 왔어요 🔥', '회고 완성! 수고했어요 🎉'];
+      const idx = pct === 100 ? 4 : pct > 75 ? 3 : pct > 50 ? 2 : pct > 10 ? 1 : 0;
+      document.getElementById('progress-text').textContent = msgs[idx];
+    }
+
+    // ── Build Markdown ────────────────────────────────────────────────────────
+
+    function v(id) { return (document.getElementById(id)?.value || '').trim(); }
+
+    function buildMarkdown() {
+      if (currentMode === 'daily') {
+        const todos = [0,1,2].map(i => {
+          const checked = document.getElementById(`todo_check_${i}`)?.checked;
+          const text = document.getElementById(`todo_text_${i}`)?.value?.trim();
+          return text ? `- [${checked ? 'x' : ' '}] ${text}` : null;
+        }).filter(Boolean).join('\n') || '- [ ] ';
+        const score = v('score') || '?';
+        return `# 회고 — ${dateStr}
+
+## 🟢 오늘 좋았던 것
+
+### ① 오늘 가장 좋았던 순간
+**무엇이 좋았나?** ${v('good1_what')}
+**왜 좋았나?** ${v('good1_why')}
+**다음에도 반복하려면?** ${v('good1_repeat')}
+
+### ② 감사한 일
+**감사했던 사람/상황:** ${v('grat_who')}
+**당연하게 여겼지만 감사한 것:** ${v('grat_hidden')}
+
+### ③ 스스로 칭찬할 점
+**잘한 선택:** ${v('praise_choice')}
+**잘한 태도:** ${v('praise_attitude')}
+**잘한 행동:** ${v('praise_action')}
+
+---
+
+## 🟡 Start / Stop / Continue
+
+**▶ Start:** ${v('ssc_start')}
+**⏹ Stop:** ${v('ssc_stop')}
+**🔁 Continue:** ${v('ssc_continue')}
+
+---
+
+## 🔵 GTD Daily Review
+
+### To-do
+${todos}
+
+### 열린 루프
+${v('open_loop')}
+
+### 내일 가장 먼저 할 Action
+${v('next_action')}
+
+### 아직 말 안 했지만 신경 쓰이는 것
+${v('unsaid')}
+
+---
+
+## 🟣 Stoic Reflection
+
+**잘한 선택:** ${v('stoic_good')}
+**후회되는 선택:** ${v('stoic_regret')}
+**오늘 나는:** ${v('stoic_identity')}
+**내일 되고 싶은 나:** ${v('stoic_tomorrow')}
+
+---
+
+## ✨ 총평
+
+**점수:** ${score}/10
+
+> ${v('summary_sentence')}
+`;
+      } else {
+        const productivity = Array.from(document.querySelectorAll('input[name=productivity]:checked')).map(e => e.value).join(', ') || '-';
+        const bias = Array.from(document.querySelectorAll('input[name=bias]:checked')).map(e => e.value).join(', ') || '-';
+        return `# 주말 심층 회고 — ${dateStr}
+
+## 🟢 이번 주 하이라이트
+
+**가장 의미 있었던 순간:** ${v('w_hl_best_what')}
+**왜 중요했나?** ${v('w_hl_best_why')}
+**가장 아쉬웠던 순간:** ${v('w_hl_regret_what')}
+**배운 것:** ${v('w_hl_regret_learn')}
+**가장 자랑스러웠던 순간:** ${v('w_hl_proud')}
+
+---
+
+## 🟠 AAR (After Action Review)
+
+**이번 주 목표:** ${v('w_aar_goal')}
+**실제 결과:** ${v('w_aar_result')}
+**Gap (내부):** ${v('w_aar_gap_inner')}
+**Gap (외부):** ${v('w_aar_gap_outer')}
+**다음 주 개선점 TOP 3:** ${v('w_aar_improve')}
+
+---
+
+## 🔵 행동 패턴 분석
+
+**에너지 HIGH — 언제:** ${v('w_energy_high_when')}
+**누구와:** ${v('w_energy_high_who')}
+**무엇을:** ${v('w_energy_high_what')}
+**에너지 LOW — 이유:** ${v('w_energy_low')}
+**생산성 높은 업무:** ${productivity}
+**반복 실수 패턴:** ${v('w_pattern_fail')}
+**반복 성공 패턴:** ${v('w_pattern_win')}
+
+---
+
+## 🟣 의사결정 리뷰
+
+**가장 좋은 결정:** ${v('w_dec_good')}
+**가장 아쉬운 결정:** ${v('w_dec_bad')}
+**인지 편향:** ${bias}
+
+---
+
+## 🟤 사람 회고
+
+**에너지를 준 사람:** ${v('w_people_energy')}
+**에너지를 소모시킨 상황:** ${v('w_people_drain')}
+**더 잘했어야 했던 관계:** ${v('w_people_improve')}
+
+---
+
+## 🔴 다음 주 설계
+
+**가장 중요한 3가지:** ${v('w_plan_top3')}
+**하지 않을 것:** ${v('w_plan_nottodo')}
+
+> ${v('w_plan_sentence')}
+`;
+      }
+    }
+
+    // ── Actions ───────────────────────────────────────────────────────────────
+
+    function showToast(msg, isError = false) {
+      const toast = document.createElement('div');
+      toast.className = `fixed bottom-10 left-1/2 -translate-x-1/2 ${isError ? 'bg-red-600' : 'bg-slate-800'} text-white px-6 py-3 rounded-full text-sm font-medium shadow-xl z-50 animate-bounce whitespace-nowrap`;
+      toast.textContent = msg;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 2500);
+    }
+
+    async function saveReflection() {
+      const markdown = buildMarkdown();
+      try {
+        const res = await fetch(SAVE_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ date: dateStr, markdown, mode: currentMode })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showToast('✅ 저장 완료! ' + (data.path?.split('/').slice(-3).join('/') || ''));
+        } else {
+          showToast('❌ 저장 실패: ' + (data.error || ''), true);
+        }
+      } catch {
+        showToast('❌ 서버 연결 실패 — 다운로드를 이용해 주세요', true);
+      }
+    }
+
+    function downloadLog() {
+      const blob = new Blob([buildMarkdown()], { type: 'text/markdown' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `reflection_${dateStr}_${currentMode}.md`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+      showToast('📥 다운로드 시작!');
+    }
+
+    function copyToClipboard() {
+      navigator.clipboard.writeText(buildMarkdown())
+        .then(() => showToast('📋 클립보드에 복사됐어요!'))
+        .catch(() => showToast('❌ 복사 실패', true));
+    }
+
+    // ── Init ──────────────────────────────────────────────────────────────────
+
+    switchMode('daily');
+  </script>
+</body>
+</html>
