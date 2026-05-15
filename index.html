@@ -67,6 +67,8 @@
 
     const today = new Date();
     const dateStr = today.toISOString().slice(0, 10);
+    const weekdayShort = today.toLocaleDateString('ko-KR', { weekday: 'short' });
+    const dateTitle = `${dateStr} (${weekdayShort})`;
     const dateLabel = today.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
     document.getElementById('nav-date').textContent = dateLabel;
 
@@ -388,7 +390,7 @@
           return text ? `- [${checked ? 'x' : ' '}] ${text}` : null;
         }).filter(Boolean).join('\n') || '- [ ] ';
         const score = v('score') || '?';
-        return `# 회고 — ${dateStr}
+        return `# 회고 — ${dateTitle}
 
 ## 🟢 오늘 좋았던 것
 
@@ -450,7 +452,7 @@ ${v('unsaid')}
       } else {
         const productivity = Array.from(document.querySelectorAll('input[name=productivity]:checked')).map(e => e.value).join(', ') || '-';
         const bias = Array.from(document.querySelectorAll('input[name=bias]:checked')).map(e => e.value).join(', ') || '-';
-        return `# 주말 심층 회고 — ${dateStr}
+        return `# 주말 심층 회고 — ${dateTitle}
 
 ## 🟢 이번 주 하이라이트
 

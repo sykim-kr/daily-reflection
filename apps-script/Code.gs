@@ -17,7 +17,8 @@ function doPost(e) {
     const body = doc.getBody();
 
     const modeLabel = mode === "weekend" ? "📘 주말 심층 회고" : "📅 평일 회고";
-    const header = `━━━━━━━━━━━━━━━━━━━━━━\n${modeLabel} — ${date}\n━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    const dateWithWeekday = formatDateWithWeekday(date);
+    const header = `━━━━━━━━━━━━━━━━━━━━━━\n${modeLabel} — ${dateWithWeekday}\n━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
     // 기존 내용 앞에 새 회고 삽입 (항상 최신이 맨 위)
     const insertIndex = 0;
@@ -41,6 +42,13 @@ function doPost(e) {
 
 function doGet(e) {
   return respond({ status: "ok", message: "Reflection Apps Script is running" });
+}
+
+function formatDateWithWeekday(dateStr) {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const dateObj = new Date(year, month - 1, day);
+  const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
+  return `${dateStr} (${weekdays[dateObj.getDay()]})`;
 }
 
 function respond(data, code) {
